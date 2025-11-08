@@ -1,0 +1,272 @@
+// Gmail Attachment Downloader — React single-file component
+// ---------------------------------------------------------
+// What this file is: a single-file React component (default export) that
+// provides a clean UI to search your Gmail with a query and download attachments
+// filtered by a filename keyword. It's styled with Tailwind and designed to talk
+// to a simple backend that wraps your existing Python script (Flask example included
+// below). Save this file as `GmailDownloader.jsx` and import it into your React app.
+//
+// IMPORTANT: For security and OAuth flows, the Python script must remain server-side
+// (it handles credentials.json and token.json). This frontend calls backend endpoints
+// such as `/api/search` and `/api/download`. See the sample Flask backend (commented)
+// at the bottom of this file.
+//
+// Features:
+// - Input for Gmail search query (e.g., "from:boss subject:report")
+// - Optional attachment keyword filter (e.g., ".pdf" or "invoice")
+// - Progress list showing each message processed and files downloaded/skipped
+// - Button to open server-side downloads folder listing
+// - Responsive Tailwind UI with modest animations
+
+import React, { useState } from 'react';
+
+export default function GmailDownloader() {
+  const [emailQuery, setEmailQuery] = useState('');
+  const [attachKeyword, setAttachKeyword] = useState('');
+  const [running, setRunning] = useState(false);
+  const [logs, setLogs] = useState([]);
+  const [messagesFound, setMessagesFound] = useState(null);
+  const [downloadedFiles, setDownloadedFiles] = useState([]);
+
+  const appendLog = (text) => setLogs((l) => [...l, { text, ts: new Date().toISOString() }]);
+
+  // POST /api/search -> { messages: [{ id, snippet, threadId }, ...] }
+  const handleSearch = async (e) => {
+    e && e.preventDefault();
+    setLogs([]);
+    setMessagesFound(null);
+    appendLog('Searching messages...');
+    try {
+      const res = await fetch('/api/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: emailQuery }),
+      });
+      if (!res.ok) throw new Error(`Search failed: ${res.status}`);
+      const data = await res.json();
+      setMessagesFound(data.messages || []);
+      appendLog(`Found ${data.messages ? data.messages.length : 0} messages.`);
+    } catch (err) {
+      console.error(err);
+      appendLog(`Error during search: ${err.message}`);
+    }
+  };
+
+  // POST /api/download -> { results: [{ messageId, downloaded: [filenames], skipped: [filenames] }, ...] }
+  const handleDownload = async (e) => {
+    e && e.preventDefault();
+    setRunning(true);
+    setLogs([]);
+    setDownloadedFiles([]);
+
+    try {
+      appendLog('Triggering server-side download...');
+      const res = await fetch('/api/download', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: emailQuery, attachment_keyword: attachKeyword }),
+      });
+
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`Download failed: ${res.status} ${text}`);
+      }
+
+      // Expect streaming JSON array or final JSON. We'll attempt to parse JSON.
+      const data = await res.json();
+
+      if (data.results) {
+        data.results.forEach((r) => {
+          appendLog(`Message ${r.messageId}: downloaded ${r.downloaded.length} file(s), skipped ${r.skipped.length} file(s)`);
+        });
+        const files = data.results.flatMap((r) => r.downloaded);
+        setDownloadedFiles(files);
+        appendLog(`Total files downloaded: ${files.length}`);
+      } else if (data.error) {
+        appendLog(`Error: ${data.error}`);
+      } else {
+        appendLog('Download finished (no details returned).');
+      }
+    } catch (err) {
+      console.error(err);
+      appendLog(`Error during download: ${err.message}`);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const handleListDownloads = async () => {
+    appendLog('Requesting server file list...');
+    try {
+      const res = await fetch('/api/files');
+      if (!res.ok) throw new Error(`List failed: ${res.status}`);
+      const data = await res.json();
+      setDownloadedFiles(data.files || []);
+      appendLog(`Server reports ${data.files ? data.files.length : 0} file(s) in download folder.`);
+    } catch (err) {
+      appendLog(`Error listing files: ${err.message}`);
+    }
+  };
+
+  return (
+    <div className="max-w-3xl mx-auto p-6">
+      <div className="bg-white shadow-lg rounded-2xl p-6">
+        <h1 className="text-2xl font-semibold mb-2">Gmail Attachment Downloader</h1>
+        <p className="text-sm text-gray-500 mb-4">Enter a Gmail search query and optionally filter attachment names.</p>
+
+        <form onSubmit={handleDownload} className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700">Gmail search query</label>
+            <input
+              type="text"
+              value={emailQuery}
+              onChange={(e) => setEmailQuery(e.target.value)}
+              placeholder={`e.g. from:boss subject:report`}
+              className="mt-1 block w-full rounded-lg border-gray-200 shadow-sm p-2"
+              required
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700">Attachment keyword (optional)</label>
+            <input
+              type="text"
+              value={attachKeyword}
+              onChange={(e) => setAttachKeyword(e.target.value)}
+              placeholder={"e.g. .pdf or invoice"}
+              className="mt-1 block w-full rounded-lg border-gray-200 shadow-sm p-2"
+            />
+            <p className="text-xs text-gray-400 mt-1">Leave blank to download all attachments.</p>
+          </div>
+
+          <div className="flex gap-2">
+            <button
+              onClick={handleSearch}
+              type="button"
+              disabled={running}
+              className="px-4 py-2 bg-indigo-600 text-white rounded-lg shadow-sm hover:opacity-90 disabled:opacity-50"
+            >
+              Search
+            </button>
+
+            <button
+              type="submit"
+              disabled={running}
+              className="px-4 py-2 bg-green-600 text-white rounded-lg shadow-sm hover:opacity-90 disabled:opacity-50"
+            >
+              {running ? 'Downloading...' : 'Download Attachments'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleListDownloads}
+              className="ml-auto px-3 py-2 border rounded-lg text-sm"
+            >
+              List Server Files
+            </button>
+          </div>
+        </form>
+
+        <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="bg-gray-50 p-4 rounded-lg h-64 overflow-auto">
+            <h3 className="text-sm font-medium mb-2">Logs</h3>
+            <div className="text-xs text-gray-700 space-y-2">
+              {logs.length === 0 ? (
+                <p className="text-gray-400">No logs yet. Click <strong>Search</strong> or <strong>Download Attachments</strong>.</p>
+              ) : (
+                logs.map((l, idx) => (
+                  <div key={idx} className="text-xs">
+                    <div className="text-gray-500">[{new Date(l.ts).toLocaleTimeString()}]</div>
+                    <div>{l.text}</div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="bg-gray-50 p-4 rounded-lg h-64 overflow-auto">
+            <h3 className="text-sm font-medium mb-2">Downloaded files</h3>
+            {downloadedFiles.length === 0 ? (
+              <p className="text-gray-400">No files yet.</p>
+            ) : (
+              <ul className="text-sm list-disc ml-5 space-y-1">
+                {downloadedFiles.map((f, i) => (
+                  <li key={i}>
+                    <a className="underline" href={`/downloads/${encodeURIComponent(f)}`} target="_blank" rel="noreferrer">{f}</a>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-6 text-right text-xs text-gray-500">Frontend built with React + Tailwind. Backend must expose the endpoints used above.</div>
+      </div>
+    </div>
+  );
+}
+
+/* -------------------
+   SAMPLE FLASK BACKEND (Python)
+   -------------------
+   Place this in a Flask app that imports and reuses your original Gmail functions.
+   Save as `app.py` and run with `flask run` or similar.
+
+from flask import Flask, request, jsonify, send_from_directory
+from your_gmail_module import authenticate, search_messages, download_attachments  # adapt names
+import os
+
+app = Flask(__name__)
+DOWNLOAD_FOLDER = 'gmail_attachments'  # same folder as your script
+
+# Make sure your authenticate() returns a service object (call once, reuse if possible)
+service = authenticate()
+
+@app.route('/api/search', methods=['POST'])
+def api_search():
+    data = request.json or {}
+    query = data.get('query', '')
+    if not query:
+        return jsonify({ 'messages': [] })
+    messages = search_messages(service, query)
+    # return lightweight message info
+    simple = [{'id': m['id']} for m in messages]
+    return jsonify({ 'messages': simple })
+
+@app.route('/api/download', methods=['POST'])
+def api_download():
+    data = request.json or {}
+    query = data.get('query', '')
+    attachment_keyword = data.get('attachment_keyword', '')
+    if not query:
+        return jsonify({ 'error': 'Missing query' }), 400
+
+    messages = search_messages(service, query)
+    results = []
+    for m in messages:
+        # your download_attachments() currently saves files to disk. We will capture returned metadata.
+        # Modify your download_attachments() to optionally return a dict with 'downloaded' and 'skipped'.
+        res = download_attachments(service, m['id'], attachment_keyword)
+        # Example res: { 'messageId': m['id'], 'downloaded': ['a.pdf'], 'skipped': [] }
+        results.append(res)
+
+    return jsonify({ 'results': results })
+
+@app.route('/api/files', methods=['GET'])
+def api_files():
+    files = []
+    if os.path.exists(DOWNLOAD_FOLDER):
+        files = os.listdir(DOWNLOAD_FOLDER)
+    return jsonify({ 'files': files })
+
+@app.route('/downloads/<path:filename>')
+def serve_file(filename):
+    return send_from_directory(DOWNLOAD_FOLDER, filename, as_attachment=False)
+
+# Notes:
+# - CORS: if you serve frontend on a different origin, enable flask_cors.CORS(app)
+# - Modify your existing download_attachments() to RETURN metadata (downloaded/skipped)
+#   instead of just printing; or else wrap it to capture prints and infer files.
+# - Keep credentials.json and token.json server-side. DO NOT expose them to the browser.
+
+*/
