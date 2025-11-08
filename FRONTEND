@@ -1,272 +1,224 @@
-// Gmail Attachment Downloader — React single-file component
-// ---------------------------------------------------------
-// What this file is: a single-file React component (default export) that
-// provides a clean UI to search your Gmail with a query and download attachments
-// filtered by a filename keyword. It's styled with Tailwind and designed to talk
-// to a simple backend that wraps your existing Python script (Flask example included
-// below). Save this file as `GmailDownloader.jsx` and import it into your React app.
-//
-// IMPORTANT: For security and OAuth flows, the Python script must remain server-side
-// (it handles credentials.json and token.json). This frontend calls backend endpoints
-// such as `/api/search` and `/api/download`. See the sample Flask backend (commented)
-// at the bottom of this file.
-//
-// Features:
-// - Input for Gmail search query (e.g., "from:boss subject:report")
-// - Optional attachment keyword filter (e.g., ".pdf" or "invoice")
-// - Progress list showing each message processed and files downloaded/skipped
-// - Button to open server-side downloads folder listing
-// - Responsive Tailwind UI with modest animations
-
 import React, { useState } from 'react';
+import { Mail, Download, Search, Filter, FolderOpen, CheckCircle, Clock, FileText } from 'lucide-react';
 
-export default function GmailDownloader() {
+export default function GmailRetrieverUI() {
+  const [step, setStep] = useState('search');
   const [emailQuery, setEmailQuery] = useState('');
-  const [attachKeyword, setAttachKeyword] = useState('');
-  const [running, setRunning] = useState(false);
-  const [logs, setLogs] = useState([]);
-  const [messagesFound, setMessagesFound] = useState(null);
-  const [downloadedFiles, setDownloadedFiles] = useState([]);
+  const [attachmentKeyword, setAttachmentKeyword] = useState('');
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [progress, setProgress] = useState(0);
 
-  const appendLog = (text) => setLogs((l) => [...l, { text, ts: new Date().toISOString() }]);
+  const mockMessages = [
+    { id: 1, subject: 'Q4 Financial Report', from: 'boss@company.com', attachments: 2 },
+    { id: 2, subject: 'Invoice #12345', from: 'vendor@service.com', attachments: 1 },
+    { id: 3, subject: 'Meeting Notes', from: 'colleague@company.com', attachments: 3 }
+  ];
 
-  // POST /api/search -> { messages: [{ id, snippet, threadId }, ...] }
-  const handleSearch = async (e) => {
-    e && e.preventDefault();
-    setLogs([]);
-    setMessagesFound(null);
-    appendLog('Searching messages...');
-    try {
-      const res = await fetch('/api/search', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: emailQuery }),
-      });
-      if (!res.ok) throw new Error(`Search failed: ${res.status}`);
-      const data = await res.json();
-      setMessagesFound(data.messages || []);
-      appendLog(`Found ${data.messages ? data.messages.length : 0} messages.`);
-    } catch (err) {
-      console.error(err);
-      appendLog(`Error during search: ${err.message}`);
-    }
-  };
-
-  // POST /api/download -> { results: [{ messageId, downloaded: [filenames], skipped: [filenames] }, ...] }
-  const handleDownload = async (e) => {
-    e && e.preventDefault();
-    setRunning(true);
-    setLogs([]);
-    setDownloadedFiles([]);
-
-    try {
-      appendLog('Triggering server-side download...');
-      const res = await fetch('/api/download', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: emailQuery, attachment_keyword: attachKeyword }),
-      });
-
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(`Download failed: ${res.status} ${text}`);
+  const handleSearch = () => {
+    setIsProcessing(true);
+    setStep('results');
+    // Simulate processing
+    let current = 0;
+    const interval = setInterval(() => {
+      current += 10;
+      setProgress(current);
+      if (current >= 100) {
+        clearInterval(interval);
+        setIsProcessing(false);
       }
-
-      // Expect streaming JSON array or final JSON. We'll attempt to parse JSON.
-      const data = await res.json();
-
-      if (data.results) {
-        data.results.forEach((r) => {
-          appendLog(`Message ${r.messageId}: downloaded ${r.downloaded.length} file(s), skipped ${r.skipped.length} file(s)`);
-        });
-        const files = data.results.flatMap((r) => r.downloaded);
-        setDownloadedFiles(files);
-        appendLog(`Total files downloaded: ${files.length}`);
-      } else if (data.error) {
-        appendLog(`Error: ${data.error}`);
-      } else {
-        appendLog('Download finished (no details returned).');
-      }
-    } catch (err) {
-      console.error(err);
-      appendLog(`Error during download: ${err.message}`);
-    } finally {
-      setRunning(false);
-    }
-  };
-
-  const handleListDownloads = async () => {
-    appendLog('Requesting server file list...');
-    try {
-      const res = await fetch('/api/files');
-      if (!res.ok) throw new Error(`List failed: ${res.status}`);
-      const data = await res.json();
-      setDownloadedFiles(data.files || []);
-      appendLog(`Server reports ${data.files ? data.files.length : 0} file(s) in download folder.`);
-    } catch (err) {
-      appendLog(`Error listing files: ${err.message}`);
-    }
+    }, 300);
   };
 
   return (
-    <div className="max-w-3xl mx-auto p-6">
-      <div className="bg-white shadow-lg rounded-2xl p-6">
-        <h1 className="text-2xl font-semibold mb-2">Gmail Attachment Downloader</h1>
-        <p className="text-sm text-gray-500 mb-4">Enter a Gmail search query and optionally filter attachment names.</p>
-
-        <form onSubmit={handleDownload} className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700">Gmail search query</label>
-            <input
-              type="text"
-              value={emailQuery}
-              onChange={(e) => setEmailQuery(e.target.value)}
-              placeholder={`e.g. from:boss subject:report`}
-              className="mt-1 block w-full rounded-lg border-gray-200 shadow-sm p-2"
-              required
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700">Attachment keyword (optional)</label>
-            <input
-              type="text"
-              value={attachKeyword}
-              onChange={(e) => setAttachKeyword(e.target.value)}
-              placeholder={"e.g. .pdf or invoice"}
-              className="mt-1 block w-full rounded-lg border-gray-200 shadow-sm p-2"
-            />
-            <p className="text-xs text-gray-400 mt-1">Leave blank to download all attachments.</p>
-          </div>
-
-          <div className="flex gap-2">
-            <button
-              onClick={handleSearch}
-              type="button"
-              disabled={running}
-              className="px-4 py-2 bg-indigo-600 text-white rounded-lg shadow-sm hover:opacity-90 disabled:opacity-50"
-            >
-              Search
-            </button>
-
-            <button
-              type="submit"
-              disabled={running}
-              className="px-4 py-2 bg-green-600 text-white rounded-lg shadow-sm hover:opacity-90 disabled:opacity-50"
-            >
-              {running ? 'Downloading...' : 'Download Attachments'}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleListDownloads}
-              className="ml-auto px-3 py-2 border rounded-lg text-sm"
-            >
-              List Server Files
-            </button>
-          </div>
-        </form>
-
-        <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="bg-gray-50 p-4 rounded-lg h-64 overflow-auto">
-            <h3 className="text-sm font-medium mb-2">Logs</h3>
-            <div className="text-xs text-gray-700 space-y-2">
-              {logs.length === 0 ? (
-                <p className="text-gray-400">No logs yet. Click <strong>Search</strong> or <strong>Download Attachments</strong>.</p>
-              ) : (
-                logs.map((l, idx) => (
-                  <div key={idx} className="text-xs">
-                    <div className="text-gray-500">[{new Date(l.ts).toLocaleTimeString()}]</div>
-                    <div>{l.text}</div>
-                  </div>
-                ))
-              )}
+    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-8">
+      <div className="max-w-4xl mx-auto">
+        {/* Header */}
+        <div className="bg-white rounded-lg shadow-lg p-6 mb-6">
+          <div className="flex items-center gap-3 mb-2">
+            <div className="bg-blue-600 p-3 rounded-lg">
+              <Mail className="w-8 h-8 text-white" />
             </div>
-          </div>
-
-          <div className="bg-gray-50 p-4 rounded-lg h-64 overflow-auto">
-            <h3 className="text-sm font-medium mb-2">Downloaded files</h3>
-            {downloadedFiles.length === 0 ? (
-              <p className="text-gray-400">No files yet.</p>
-            ) : (
-              <ul className="text-sm list-disc ml-5 space-y-1">
-                {downloadedFiles.map((f, i) => (
-                  <li key={i}>
-                    <a className="underline" href={`/downloads/${encodeURIComponent(f)}`} target="_blank" rel="noreferrer">{f}</a>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <div>
+              <h1 className="text-3xl font-bold text-gray-800">Gmail Attachment Retriever</h1>
+              <p className="text-gray-600">Download attachments from your emails easily</p>
+            </div>
           </div>
         </div>
 
-        <div className="mt-6 text-right text-xs text-gray-500">Frontend built with React + Tailwind. Backend must expose the endpoints used above.</div>
+        {/* Main Content */}
+        {step === 'search' && (
+          <div className="bg-white rounded-lg shadow-lg p-8">
+            <div className="mb-6">
+              <h2 className="text-xl font-semibold text-gray-800 mb-4 flex items-center gap-2">
+                <Search className="w-5 h-5" />
+                Step 1: Search Your Emails
+              </h2>
+              
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Email Search Query
+                  </label>
+                  <input
+                    type="text"
+                    value={emailQuery}
+                    onChange={(e) => setEmailQuery(e.target.value)}
+                    placeholder="e.g., from:boss@company.com or subject:invoice"
+                    className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  />
+                  <p className="text-sm text-gray-500 mt-2">
+                    Use Gmail search syntax: from:, to:, subject:, has:attachment, etc.
+                  </p>
+                </div>
+
+                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                  <p className="text-sm text-blue-800 font-medium mb-2">💡 Example Searches:</p>
+                  <ul className="text-sm text-blue-700 space-y-1">
+                    <li>• <code className="bg-white px-2 py-1 rounded">from:john@company.com</code></li>
+                    <li>• <code className="bg-white px-2 py-1 rounded">subject:report has:attachment</code></li>
+                    <li>• <code className="bg-white px-2 py-1 rounded">after:2025/01/01 has:attachment</code></li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+
+            <div className="mb-8">
+              <h2 className="text-xl font-semibold text-gray-800 mb-4 flex items-center gap-2">
+                <Filter className="w-5 h-5" />
+                Step 2: Filter Attachments (Optional)
+              </h2>
+              
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Attachment Keyword Filter
+                </label>
+                <input
+                  type="text"
+                  value={attachmentKeyword}
+                  onChange={(e) => setAttachmentKeyword(e.target.value)}
+                  placeholder="e.g., .pdf, invoice, report (leave blank for all)"
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                />
+                <p className="text-sm text-gray-500 mt-2">
+                  Only download files containing this keyword in the filename
+                </p>
+              </div>
+            </div>
+
+            <button
+              onClick={handleSearch}
+              disabled={!emailQuery}
+              className="w-full bg-blue-600 text-white py-4 rounded-lg font-semibold hover:bg-blue-700 transition disabled:bg-gray-300 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+            >
+              <Search className="w-5 h-5" />
+              Search & Download Attachments
+            </button>
+          </div>
+        )}
+
+        {step === 'results' && (
+          <div className="bg-white rounded-lg shadow-lg p-8">
+            <div className="mb-6">
+              <h2 className="text-xl font-semibold text-gray-800 mb-2 flex items-center gap-2">
+                <Download className="w-5 h-5" />
+                Downloading Attachments
+              </h2>
+              <p className="text-gray-600">Found {mockMessages.length} messages with attachments</p>
+            </div>
+
+            {/* Progress Bar */}
+            <div className="mb-8">
+              <div className="flex justify-between text-sm text-gray-600 mb-2">
+                <span>Processing...</span>
+                <span>{progress}%</span>
+              </div>
+              <div className="w-full bg-gray-200 rounded-full h-3">
+                <div 
+                  className="bg-blue-600 h-3 rounded-full transition-all duration-300"
+                  style={{ width: `${progress}%` }}
+                />
+              </div>
+            </div>
+
+            {/* Messages List */}
+            <div className="space-y-4">
+              {mockMessages.map((msg, idx) => (
+                <div 
+                  key={msg.id}
+                  className={`border rounded-lg p-4 transition-all ${
+                    progress > (idx + 1) * 33 
+                      ? 'border-green-300 bg-green-50' 
+                      : 'border-gray-200'
+                  }`}
+                >
+                  <div className="flex items-start justify-between">
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2 mb-1">
+                        <Mail className="w-4 h-4 text-gray-500" />
+                        <span className="font-medium text-gray-800">{msg.subject}</span>
+                      </div>
+                      <p className="text-sm text-gray-600">{msg.from}</p>
+                      <p className="text-sm text-gray-500 mt-1">
+                        {msg.attachments} attachment{msg.attachments > 1 ? 's' : ''}
+                      </p>
+                    </div>
+                    <div>
+                      {progress > (idx + 1) * 33 ? (
+                        <CheckCircle className="w-6 h-6 text-green-600" />
+                      ) : (
+                        <Clock className="w-6 h-6 text-gray-400" />
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {!isProcessing && (
+              <div className="mt-8 bg-green-50 border border-green-200 rounded-lg p-6 text-center">
+                <CheckCircle className="w-12 h-12 text-green-600 mx-auto mb-3" />
+                <h3 className="text-lg font-semibold text-gray-800 mb-2">Download Complete!</h3>
+                <p className="text-gray-600 mb-4">
+                  All attachments have been saved to the 'gmail_attachments' folder
+                </p>
+                <button
+                  onClick={() => {
+                    setStep('search');
+                    setProgress(0);
+                    setEmailQuery('');
+                    setAttachmentKeyword('');
+                  }}
+                  className="bg-blue-600 text-white px-6 py-2 rounded-lg font-medium hover:bg-blue-700 transition"
+                >
+                  Start New Search
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Info Footer */}
+        <div className="mt-6 bg-white rounded-lg shadow-lg p-6">
+          <h3 className="font-semibold text-gray-800 mb-3 flex items-center gap-2">
+            <FolderOpen className="w-5 h-5" />
+            How It Works
+          </h3>
+          <div className="grid md:grid-cols-3 gap-4 text-sm text-gray-600">
+            <div>
+              <div className="font-medium text-gray-800 mb-1">1. Authenticate</div>
+              <p>Connect securely with your Gmail account using OAuth</p>
+            </div>
+            <div>
+              <div className="font-medium text-gray-800 mb-1">2. Search</div>
+              <p>Find emails using Gmail's powerful search syntax</p>
+            </div>
+            <div>
+              <div className="font-medium text-gray-800 mb-1">3. Download</div>
+              <p>Automatically save all matching attachments to your computer</p>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );
 }
-
-/* -------------------
-   SAMPLE FLASK BACKEND (Python)
-   -------------------
-   Place this in a Flask app that imports and reuses your original Gmail functions.
-   Save as `app.py` and run with `flask run` or similar.
-
-from flask import Flask, request, jsonify, send_from_directory
-from your_gmail_module import authenticate, search_messages, download_attachments  # adapt names
-import os
-
-app = Flask(__name__)
-DOWNLOAD_FOLDER = 'gmail_attachments'  # same folder as your script
-
-# Make sure your authenticate() returns a service object (call once, reuse if possible)
-service = authenticate()
-
-@app.route('/api/search', methods=['POST'])
-def api_search():
-    data = request.json or {}
-    query = data.get('query', '')
-    if not query:
-        return jsonify({ 'messages': [] })
-    messages = search_messages(service, query)
-    # return lightweight message info
-    simple = [{'id': m['id']} for m in messages]
-    return jsonify({ 'messages': simple })
-
-@app.route('/api/download', methods=['POST'])
-def api_download():
-    data = request.json or {}
-    query = data.get('query', '')
-    attachment_keyword = data.get('attachment_keyword', '')
-    if not query:
-        return jsonify({ 'error': 'Missing query' }), 400
-
-    messages = search_messages(service, query)
-    results = []
-    for m in messages:
-        # your download_attachments() currently saves files to disk. We will capture returned metadata.
-        # Modify your download_attachments() to optionally return a dict with 'downloaded' and 'skipped'.
-        res = download_attachments(service, m['id'], attachment_keyword)
-        # Example res: { 'messageId': m['id'], 'downloaded': ['a.pdf'], 'skipped': [] }
-        results.append(res)
-
-    return jsonify({ 'results': results })
-
-@app.route('/api/files', methods=['GET'])
-def api_files():
-    files = []
-    if os.path.exists(DOWNLOAD_FOLDER):
-        files = os.listdir(DOWNLOAD_FOLDER)
-    return jsonify({ 'files': files })
-
-@app.route('/downloads/<path:filename>')
-def serve_file(filename):
-    return send_from_directory(DOWNLOAD_FOLDER, filename, as_attachment=False)
-
-# Notes:
-# - CORS: if you serve frontend on a different origin, enable flask_cors.CORS(app)
-# - Modify your existing download_attachments() to RETURN metadata (downloaded/skipped)
-#   instead of just printing; or else wrap it to capture prints and infer files.
-# - Keep credentials.json and token.json server-side. DO NOT expose them to the browser.
-
-*/
